@@ -33,5 +33,7 @@ class DatabaseSeeder extends Seeder
                 'card_holder' => $name,
             ]);
         }
+
+        $this->call(ProductSeeder::class); // Member 2 - Store
     }
 }

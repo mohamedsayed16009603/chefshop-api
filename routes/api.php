@@ -1,7 +1,11 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CartController;
+use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ProfileController;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', fn () => response()->json(['status' => 'ok']));
@@ -24,4 +28,35 @@ Route::middleware('auth:sanctum')->group(function () {
     // Test route to prove role restrictions work. Members 2-4 add their routes like this.
     Route::get('/admin/ping', fn () => response()->json(['message' => 'admin ok']))
         ->middleware('role:admin');
+
+    // ---------- Member 2 - Store ----------
+    // Admin + student can browse, use the cart and place orders.
+    Route::middleware('role:admin,student')->group(function () {
+        Route::get('/products', [ProductController::class, 'index']);
+        Route::get('/products/{product}', [ProductController::class, 'show']);
+
+        // Bonus: the cart is a server-side session, so these routes start the Laravel session.
+        Route::middleware(StartSession::class)->group(function () {
+            Route::get('/cart', [CartController::class, 'show']);
+            Route::post('/cart/items', [CartController::class, 'add']);
+            Route::put('/cart/items/{product}', [CartController::class, 'update']);
+            Route::delete('/cart/items/{product}', [CartController::class, 'remove']);
+            Route::delete('/cart', [CartController::class, 'clear']);
+
+            Route::post('/orders', [OrderController::class, 'store']); // checkout reads the session cart
+        });
+
+        Route::get('/orders', [OrderController::class, 'index']);         // student: own orders, admin: all
+        Route::get('/orders/{order}', [OrderController::class, 'show']);
+    });
+
+    // Admin only: manage products and orders.
+    Route::middleware('role:admin')->group(function () {
+        Route::post('/products', [ProductController::class, 'store']);
+        Route::put('/products/{product}', [ProductController::class, 'update']);
+        Route::delete('/products/{product}', [ProductController::class, 'destroy']);
+
+        Route::put('/orders/{order}', [OrderController::class, 'update']);
+        Route::delete('/orders/{order}', [OrderController::class, 'destroy']);
+    });
 });
