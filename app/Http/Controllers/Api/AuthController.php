@@ -43,8 +43,15 @@ class AuthController extends Controller
             'favorite_category' => $data['preferences']['favoriteCategory'] ?? 'spices',
         ]);
 
+        // Confirmation email. A mail problem must never break the signup itself.
+        try {
+            $user->sendEmailVerificationNotification();
+        } catch (\Throwable $e) {
+            report($e);
+        }
+
         return response()->json([
-            'message' => 'Account created successfully. You can log in now.',
+            'message' => 'Account created successfully. We sent a confirmation link to your email.',
             'user' => (new UserResource($user))->resolve(),
         ], 201);
     }
