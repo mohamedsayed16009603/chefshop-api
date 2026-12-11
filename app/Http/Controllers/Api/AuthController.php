@@ -43,8 +43,15 @@ class AuthController extends Controller
             'favorite_category' => $data['preferences']['favoriteCategory'] ?? 'spices',
         ]);
 
+        // Confirmation email. A mail problem must never break the signup itself.
+        try {
+            $user->sendEmailVerificationNotification();
+        } catch (\Throwable $e) {
+            report($e);
+        }
+
         return response()->json([
-            'message' => 'Account created successfully. You can log in now.',
+            'message' => 'Account created successfully. We sent a confirmation link to your email.',
             'user' => (new UserResource($user))->resolve(),
         ], 201);
     }
@@ -65,14 +72,25 @@ class AuthController extends Controller
 
         $token = $user->createToken('chefshop')->plainTextToken;
         $remember = (bool) ($data['remember'] ?? false);
+        $fourteenDays = 60 * 24 * 14;
 
-        // HttpOnly + SameSite=Lax. Remember me = 14 days, otherwise a session cookie.
-        $cookie = cookie('auth_token', $token, $remember ? 60 * 24 * 14 : 0, '/', null, false, true, false, 'lax');
+        // Login token: HttpOnly (JavaScript cannot read it) + SameSite=Lax.
+        // Remember me = 14 days, otherwise a session cookie.
+        $authCookie = cookie('auth_token', $token, $remember ? $fourteenDays : 0, '/', null, false, true, false, 'lax');
 
-        return response()->json([
+        $response = response()->json([
             'message' => 'Logged in successfully.',
             'user' => (new UserResource($user))->resolve(),
-        ])->withCookie($cookie);
+        ])->withCookie($authCookie);
+
+        // "Remember my username" cookie: created by the server, readable by Angular (not HttpOnly).
+        if ($remember) {
+            $response->withCookie(cookie('chefshop_remember', $user->username, $fourteenDays, '/', null, false, false, false, 'lax'));
+        } else {
+            $response->withCookie(cookie()->forget('chefshop_remember'));
+        }
+
+        return $response;
     }
 
     public function logout(Request $request): JsonResponse

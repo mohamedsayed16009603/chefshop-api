@@ -23,7 +23,7 @@ class DatabaseSeeder extends Seeder
 
         foreach ($accounts as [$username, $name, $role, $password]) {
             // The model's "hashed" cast hashes the password automatically.
-            User::create([
+            $user = User::create([
                 'username' => $username,
                 'name' => $name,
                 'email' => "{$username}@chefshop.test",
@@ -32,6 +32,8 @@ class DatabaseSeeder extends Seeder
                 'card_last4' => '4242',
                 'card_holder' => $name,
             ]);
+
+            $user->markEmailAsVerified(); // demo accounts are already confirmed
         }
 
         $this->call(ProductSeeder::class); // Member 2 - Store
