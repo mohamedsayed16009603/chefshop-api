@@ -35,5 +35,7 @@ class DatabaseSeeder extends Seeder
 
             $user->markEmailAsVerified(); // demo accounts are already confirmed
         }
+
+        $this->call(ProductSeeder::class); // Member 2 - Store
     }
 }
