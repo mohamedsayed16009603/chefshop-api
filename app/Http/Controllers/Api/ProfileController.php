@@ -62,6 +62,7 @@ class ProfileController extends Controller
         $user->delete();
 
         return response()->json(['message' => 'Account deleted.'])
-            ->withCookie(cookie()->forget('auth_token'));
+            ->withCookie(cookie()->forget('auth_token'))
+            ->withCookie(cookie()->forget('chefshop_remember'));
     }
 }
