@@ -3,195 +3,124 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Http\Resources\BudgetResource;
-use App\Models\Budget;
-use App\Models\Order;
+use App\Http\Resources\BudgetEntryResource;
+use App\Models\BudgetEntry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
-// Member 4 - Budget: CRUD for budget lines + chart data for the budget page.
+// Member 4 - Budget: income/expense entries per department + the numbers for the charts.
 // Only admin and accountant can use these routes (see routes/api.php).
 class BudgetController extends Controller
 {
-    // GET /api/budgets?year=2026&month=3&category=Utilities
+    // GET /api/budget/entries?department=Kitchen&type=expense
     public function index(Request $request): JsonResponse
     {
         $request->validate([
-            'year' => ['nullable', 'integer', 'between:2000,2100'],
-            'month' => ['nullable', 'integer', 'between:1,12'],
-            'category' => ['nullable', Rule::in(Budget::CATEGORIES)],
+            'department' => ['nullable', Rule::in(BudgetEntry::DEPARTMENTS)],
+            'type' => ['nullable', Rule::in(BudgetEntry::TYPES)],
         ]);
 
-        $budgets = Budget::query()
-            ->when($request->query('year'), fn ($q, $year) => $q->where('year', $year))
-            ->when($request->query('month'), fn ($q, $month) => $q->where('month', $month))
-            ->when($request->query('category'), fn ($q, $category) => $q->where('category', $category))
-            ->orderBy('year')
-            ->orderBy('month')
-            ->orderBy('category')
+        $entries = BudgetEntry::query()
+            ->when($request->query('department'), fn ($q, $department) => $q->where('department', $department))
+            ->when($request->query('type'), fn ($q, $type) => $q->where('type', $type))
+            ->orderBy('id')
             ->get();
 
         return response()->json([
-            'budgets' => BudgetResource::collection($budgets)->resolve(),
-            'categories' => Budget::CATEGORIES,
+            'entries' => BudgetEntryResource::collection($entries)->resolve(),
+            'departments' => BudgetEntry::DEPARTMENTS,
         ]);
     }
 
-    // GET /api/budgets/{id}
-    public function show(Budget $budget): JsonResponse
+    // GET /api/budget/entries/{id}
+    public function show(BudgetEntry $entry): JsonResponse
     {
-        return response()->json(['budget' => (new BudgetResource($budget))->resolve()]);
+        return response()->json(['entry' => (new BudgetEntryResource($entry))->resolve()]);
     }
 
-    // POST /api/budgets   { category, year, month, planned, spent?, notes? }
+    // POST /api/budget/entries   { department, type, description, amount }
     public function store(Request $request): JsonResponse
     {
         $data = $this->validated($request);
         $data['created_by'] = $request->user()->id;
 
-        $budget = Budget::create($data);
+        $entry = BudgetEntry::create($data);
 
         return response()->json([
-            'message' => 'Budget line added.',
-            'budget' => (new BudgetResource($budget))->resolve(),
+            'message' => 'Entry added.',
+            'entry' => (new BudgetEntryResource($entry))->resolve(),
         ], 201);
     }
 
-    // PUT /api/budgets/{id}   (send only the fields you want to change)
-    public function update(Request $request, Budget $budget): JsonResponse
+    // PUT /api/budget/entries/{id}   (send only the fields you want to change)
+    public function update(Request $request, BudgetEntry $entry): JsonResponse
     {
-        $budget->update($this->validated($request, $budget));
+        $entry->update($this->validated($request, partial: true));
 
         return response()->json([
-            'message' => 'Budget line updated.',
-            'budget' => (new BudgetResource($budget->fresh()))->resolve(),
+            'message' => 'Entry updated.',
+            'entry' => (new BudgetEntryResource($entry->fresh()))->resolve(),
         ]);
     }
 
-    // DELETE /api/budgets/{id}
-    public function destroy(Budget $budget): JsonResponse
+    // DELETE /api/budget/entries/{id}
+    public function destroy(BudgetEntry $entry): JsonResponse
     {
-        $budget->delete();
+        $entry->delete();
 
-        return response()->json(['message' => 'Budget line deleted.']);
+        return response()->json(['message' => 'Entry deleted.']);
     }
 
-    // GET /api/budgets/summary?year=2026
-    // Everything the budget charts need, already grouped by the server.
-    public function summary(Request $request): JsonResponse
+    // GET /api/budget/summary
+    // Totals and one row per department, calculated by the server. The charts use this.
+    public function summary(): JsonResponse
     {
-        $request->validate([
-            'year' => ['nullable', 'integer', 'between:2000,2100'],
-        ]);
+        // One query: SUM(amount) grouped by department and type
+        $sums = BudgetEntry::query()
+            ->selectRaw('department, type, SUM(amount) as total')
+            ->groupBy('department', 'type')
+            ->get();
 
-        $year = (int) ($request->query('year') ?? now()->year);
-        $budgets = Budget::where('year', $year)->get();
+        $sum = fn (string $department, string $type) => round((float) ($sums
+            ->first(fn ($row) => $row->department === $department && $row->type === $type)?->total ?? 0), 2);
 
-        $planned = (float) $budgets->sum('planned');
-        $spent = (float) $budgets->sum('spent');
+        $byDepartment = array_map(function (string $department) use ($sum) {
+            $income = $sum($department, 'income');
+            $expenses = $sum($department, 'expense');
 
-        // Bar chart: planned vs spent per category
-        $byCategory = ['labels' => Budget::CATEGORIES, 'planned' => [], 'spent' => []];
-        foreach (Budget::CATEGORIES as $category) {
-            $rows = $budgets->where('category', $category);
-            $byCategory['planned'][] = round((float) $rows->sum('planned'), 2);
-            $byCategory['spent'][] = round((float) $rows->sum('spent'), 2);
-        }
+            return [
+                'department' => $department,
+                'income' => $income,
+                'expenses' => $expenses,
+                'profit' => round($income - $expenses, 2),
+            ];
+        }, BudgetEntry::DEPARTMENTS);
 
-        // Line chart: planned vs spent per month
-        $byMonth = ['labels' => Budget::MONTH_LABELS, 'planned' => [], 'spent' => []];
-        for ($month = 1; $month <= 12; $month++) {
-            $rows = $budgets->where('month', $month);
-            $byMonth['planned'][] = round((float) $rows->sum('planned'), 2);
-            $byMonth['spent'][] = round((float) $rows->sum('spent'), 2);
-        }
-
-        // Pie / doughnut chart: share of total spending per category (percent)
-        $spendingShare = [
-            'labels' => Budget::CATEGORIES,
-            'values' => array_map(
-                fn ($value) => $spent > 0 ? round($value / $spent * 100, 1) : 0,
-                $byCategory['spent'],
-            ),
-        ];
-
-        // Table: every line where spending went over the plan
-        $overBudget = $budgets
-            ->filter(fn ($b) => (float) $b->spent > (float) $b->planned)
-            ->sortBy([['month', 'asc'], ['category', 'asc']])
-            ->values();
+        $income = round(array_sum(array_column($byDepartment, 'income')), 2);
+        $expenses = round(array_sum(array_column($byDepartment, 'expenses')), 2);
 
         return response()->json([
-            'year' => $year,
             'totals' => [
-                'planned' => round($planned, 2),
-                'spent' => round($spent, 2),
-                'remaining' => round($planned - $spent, 2),
-                'usedPercent' => $planned > 0 ? round($spent / $planned * 100, 1) : 0,
-                'lines' => $budgets->count(),
-                'overBudgetLines' => $overBudget->count(),
+                'income' => $income,
+                'expenses' => $expenses,
+                'balance' => round($income - $expenses, 2),
             ],
-            'byCategory' => $byCategory,
-            'byMonth' => $byMonth,
-            'spendingShare' => $spendingShare,
-            'overBudget' => BudgetResource::collection($overBudget)->resolve(),
-            'storeRevenue' => $this->storeRevenue($year),
+            'byDepartment' => $byDepartment,
         ]);
     }
 
-    // Income from the store (Member 2's orders): confirmed + delivered orders per month.
-    // Grouped in PHP so it works the same on MySQL and on the SQLite test database.
-    private function storeRevenue(int $year): array
+    private function validated(Request $request, bool $partial = false): array
     {
-        $values = array_fill(0, 12, 0.0);
-
-        Order::whereIn('status', ['confirmed', 'delivered'])
-            ->whereBetween('created_at', ["{$year}-01-01 00:00:00", "{$year}-12-31 23:59:59"])
-            ->get(['total', 'created_at'])
-            ->each(function ($order) use (&$values) {
-                $values[$order->created_at->month - 1] += (float) $order->total;
-            });
-
-        return [
-            'labels' => Budget::MONTH_LABELS,
-            'values' => array_map(fn ($v) => round($v, 2), $values),
-            'total' => round(array_sum($values), 2),
-        ];
-    }
-
-    private function validated(Request $request, ?Budget $budget = null): array
-    {
-        $partial = $budget !== null;
         $required = $partial ? 'sometimes' : 'required';
 
-        // The (category, year, month) of the line after this request
-        $category = $request->input('category', $budget?->category);
-        $year = $request->input('year', $budget?->year);
-        $month = $request->input('month', $budget?->month);
-
-        $unique = Rule::unique('budgets', 'category')
-            ->where(fn ($q) => $q->where('year', $year)->where('month', $month));
-        if ($budget) {
-            $unique->ignore($budget->id);
-        }
-
-        $data = $request->validate([
-            'category' => [$required, Rule::in(Budget::CATEGORIES)],
-            'year' => [$required, 'integer', 'between:2000,2100'],
-            'month' => [$required, 'integer', 'between:1,12'],
-            'planned' => [$required, 'numeric', 'min:0', 'max:99999999'],
-            'spent' => ['sometimes', 'numeric', 'min:0', 'max:99999999'],
-            'notes' => ['nullable', 'string', 'max:255'],
+        return $request->validate([
+            'department' => [$required, Rule::in(BudgetEntry::DEPARTMENTS)],
+            'type' => [$required, Rule::in(BudgetEntry::TYPES)],
+            'description' => [$required, 'string', 'min:2', 'max:255'],
+            'amount' => [$required, 'numeric', 'gt:0', 'max:99999999'],
+        ], [
+            'amount.gt' => 'The amount must be more than 0.',
         ]);
-
-        // Check the unique rule on the final values (also when only year or month changes)
-        validator(
-            ['category' => $category],
-            ['category' => [$unique]],
-            ['category.unique' => 'This category already has a budget for that month.'],
-        )->validate();
-
-        return $data;
     }
 }

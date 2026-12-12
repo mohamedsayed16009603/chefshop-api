@@ -74,13 +74,13 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // ---------- Member 4 - Budget ----------
-    // Admin + accountant manage the budget and read the chart data.
-    Route::middleware('role:admin,accountant')->group(function () {
-        Route::get('/budgets/summary', [BudgetController::class, 'summary']); // must stay above /budgets/{budget}
-        Route::get('/budgets', [BudgetController::class, 'index']);
-        Route::post('/budgets', [BudgetController::class, 'store']);
-        Route::get('/budgets/{budget}', [BudgetController::class, 'show']);
-        Route::put('/budgets/{budget}', [BudgetController::class, 'update']);
-        Route::delete('/budgets/{budget}', [BudgetController::class, 'destroy']);
+    // Admin + accountant manage the department budget and read the chart data.
+    Route::middleware('role:admin,accountant')->prefix('budget')->group(function () {
+        Route::get('/summary', [BudgetController::class, 'summary']);
+        Route::get('/entries', [BudgetController::class, 'index']);
+        Route::post('/entries', [BudgetController::class, 'store']);
+        Route::get('/entries/{entry}', [BudgetController::class, 'show']);
+        Route::put('/entries/{entry}', [BudgetController::class, 'update']);
+        Route::delete('/entries/{entry}', [BudgetController::class, 'destroy']);
     });
 });

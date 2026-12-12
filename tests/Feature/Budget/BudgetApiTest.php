@@ -2,8 +2,7 @@
 
 namespace Tests\Feature\Budget;
 
-use App\Models\Budget;
-use App\Models\Order;
+use App\Models\BudgetEntry;
 use App\Models\User;
 use Database\Seeders\BudgetSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -16,6 +15,13 @@ class BudgetApiTest extends TestCase
     use RefreshDatabase;
 
     private int $userCounter = 0;
+
+    private array $entry = [
+        'department' => 'Kitchen',
+        'type' => 'expense',
+        'description' => 'New oven',
+        'amount' => 4500,
+    ];
 
     private function makeUser(string $role): User
     {
@@ -39,224 +45,144 @@ class BudgetApiTest extends TestCase
         return $user;
     }
 
-    private array $line = [
-        'category' => 'Utilities',
-        'year' => 2026,
-        'month' => 3,
-        'planned' => 3000,
-        'spent' => 3600,
-        'notes' => 'Gas price went up',
-    ];
-
     // ---------- access ----------
 
     public function test_guest_gets_401(): void
     {
-        $this->getJson('/api/budgets')->assertStatus(401);
-        $this->getJson('/api/budgets/summary')->assertStatus(401);
+        $this->getJson('/api/budget/entries')->assertStatus(401);
+        $this->getJson('/api/budget/summary')->assertStatus(401);
     }
 
     public function test_student_gets_403(): void
     {
         $this->loginAs('student');
 
-        $this->getJson('/api/budgets')->assertStatus(403);
-        $this->getJson('/api/budgets/summary')->assertStatus(403);
-        $this->postJson('/api/budgets', $this->line)->assertStatus(403);
+        $this->getJson('/api/budget/entries')->assertStatus(403);
+        $this->getJson('/api/budget/summary')->assertStatus(403);
+        $this->postJson('/api/budget/entries', $this->entry)->assertStatus(403);
     }
 
-    public function test_admin_and_accountant_can_read(): void
+    public function test_admin_and_accountant_can_list_entries(): void
     {
         $this->seed(BudgetSeeder::class);
 
         foreach (['admin', 'accountant'] as $role) {
             $this->loginAs($role);
-            $this->getJson('/api/budgets?year=2026')->assertOk()->assertJsonCount(72, 'budgets');
+            $this->getJson('/api/budget/entries')
+                ->assertOk()
+                ->assertJsonCount(8, 'entries')
+                ->assertJsonPath('entries.0.department', 'Kitchen')
+                ->assertJsonPath('entries.0.amount', 18000)
+                ->assertJsonPath('departments', ['Kitchen', 'Catering', 'Store']);
         }
     }
 
     // ---------- CRUD ----------
 
-    public function test_accountant_can_create_a_budget_line(): void
+    public function test_accountant_can_add_an_entry(): void
     {
         $accountant = $this->loginAs('accountant');
 
-        $this->postJson('/api/budgets', $this->line)
+        $this->postJson('/api/budget/entries', $this->entry)
             ->assertCreated()
-            ->assertJsonPath('budget.category', 'Utilities')
-            ->assertJsonPath('budget.monthLabel', 'Mar')
-            ->assertJsonPath('budget.remaining', -600)
-            ->assertJsonPath('budget.usedPercent', 120)
-            ->assertJsonPath('budget.overBudget', true)
-            ->assertJsonPath('budget.createdBy', $accountant->id);
+            ->assertJsonPath('message', 'Entry added.')
+            ->assertJsonPath('entry.department', 'Kitchen')
+            ->assertJsonPath('entry.type', 'expense')
+            ->assertJsonPath('entry.amount', 4500)
+            ->assertJsonPath('entry.createdBy', $accountant->id);
 
-        $this->assertDatabaseHas('budgets', ['category' => 'Utilities', 'month' => 3, 'created_by' => $accountant->id]);
+        $this->assertDatabaseHas('budget_entries', ['description' => 'New oven', 'created_by' => $accountant->id]);
     }
 
-    public function test_spent_defaults_to_zero(): void
+    public function test_add_is_validated(): void
     {
         $this->loginAs('admin');
 
-        $data = $this->line;
-        unset($data['spent']);
-
-        $this->postJson('/api/budgets', $data)
-            ->assertCreated()
-            ->assertJsonPath('budget.spent', 0)
-            ->assertJsonPath('budget.overBudget', false);
-    }
-
-    public function test_create_is_validated(): void
-    {
-        $this->loginAs('admin');
-
-        $this->postJson('/api/budgets', [
-            'category' => 'Holidays',
-            'year' => 1990,
-            'month' => 13,
-            'planned' => -5,
+        $this->postJson('/api/budget/entries', [
+            'department' => 'Garden',
+            'type' => 'gift',
+            'description' => '',
+            'amount' => 0,
         ])
             ->assertStatus(422)
-            ->assertJsonValidationErrors(['category', 'year', 'month', 'planned']);
+            ->assertJsonValidationErrors(['department', 'type', 'description', 'amount'])
+            ->assertJsonPath('errors.amount.0', 'The amount must be more than 0.');
     }
 
-    public function test_same_category_and_month_cannot_be_added_twice(): void
-    {
-        $this->loginAs('admin');
-
-        $this->postJson('/api/budgets', $this->line)->assertCreated();
-        $this->postJson('/api/budgets', $this->line)
-            ->assertStatus(422)
-            ->assertJsonPath('errors.category.0', 'This category already has a budget for that month.');
-
-        // a different month is fine
-        $this->postJson('/api/budgets', [...$this->line, 'month' => 4])->assertCreated();
-    }
-
-    public function test_list_can_be_filtered(): void
+    public function test_entries_can_be_filtered(): void
     {
         $this->seed(BudgetSeeder::class);
         $this->loginAs('accountant');
 
-        $this->getJson('/api/budgets?year=2026&month=1')->assertOk()->assertJsonCount(6, 'budgets');
-        $this->getJson('/api/budgets?year=2026&category=Salaries')->assertOk()->assertJsonCount(12, 'budgets');
-        $this->getJson('/api/budgets?category=Holidays')->assertStatus(422);
+        $this->getJson('/api/budget/entries?department=Catering')->assertOk()->assertJsonCount(3, 'entries');
+        $this->getJson('/api/budget/entries?type=income')->assertOk()->assertJsonCount(3, 'entries');
+        $this->getJson('/api/budget/entries?department=Kitchen&type=expense')->assertOk()->assertJsonCount(2, 'entries');
+        $this->getJson('/api/budget/entries?department=Garden')->assertStatus(422);
     }
 
     public function test_show_update_and_delete(): void
     {
         $this->loginAs('admin');
-        $budget = Budget::factory()->create(['category' => 'Marketing', 'month' => 5, 'planned' => 2000, 'spent' => 500]);
+        $entry = BudgetEntry::factory()->create(['department' => 'Store', 'type' => 'income', 'amount' => 1000]);
 
-        $this->getJson("/api/budgets/{$budget->id}")
+        $this->getJson("/api/budget/entries/{$entry->id}")
             ->assertOk()
-            ->assertJsonPath('budget.planned', 2000);
+            ->assertJsonPath('entry.amount', 1000);
 
-        $this->putJson("/api/budgets/{$budget->id}", ['spent' => 2500])
+        $this->putJson("/api/budget/entries/{$entry->id}", ['amount' => 1500])
             ->assertOk()
-            ->assertJsonPath('budget.spent', 2500)
-            ->assertJsonPath('budget.overBudget', true)
-            ->assertJsonPath('budget.category', 'Marketing'); // unchanged fields stay
+            ->assertJsonPath('entry.amount', 1500)
+            ->assertJsonPath('entry.department', 'Store'); // unchanged fields stay
 
-        $this->deleteJson("/api/budgets/{$budget->id}")->assertOk();
-        $this->assertDatabaseMissing('budgets', ['id' => $budget->id]);
-        $this->getJson("/api/budgets/{$budget->id}")->assertStatus(404);
-    }
+        $this->putJson("/api/budget/entries/{$entry->id}", ['amount' => -5])->assertStatus(422);
 
-    public function test_update_cannot_move_a_line_onto_an_existing_month(): void
-    {
-        $this->loginAs('admin');
-        Budget::factory()->create(['category' => 'Equipment', 'year' => 2026, 'month' => 1]);
-        $feb = Budget::factory()->create(['category' => 'Equipment', 'year' => 2026, 'month' => 2]);
-
-        $this->putJson("/api/budgets/{$feb->id}", ['month' => 1])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors(['category']);
-
-        // saving a line without changing its month is fine
-        $this->putJson("/api/budgets/{$feb->id}", ['month' => 2, 'planned' => 100])->assertOk();
+        $this->deleteJson("/api/budget/entries/{$entry->id}")->assertOk();
+        $this->assertDatabaseMissing('budget_entries', ['id' => $entry->id]);
+        $this->getJson("/api/budget/entries/{$entry->id}")->assertStatus(404);
     }
 
     // ---------- chart data ----------
 
-    public function test_summary_gives_the_chart_data(): void
+    public function test_summary_matches_the_milestone_1_numbers(): void
     {
+        $this->seed(BudgetSeeder::class);
         $this->loginAs('accountant');
-        Budget::factory()->create(['category' => 'Ingredients', 'year' => 2026, 'month' => 1, 'planned' => 1000, 'spent' => 800]);
-        Budget::factory()->create(['category' => 'Utilities', 'year' => 2026, 'month' => 1, 'planned' => 500, 'spent' => 700]);
-        Budget::factory()->create(['category' => 'Ingredients', 'year' => 2026, 'month' => 2, 'planned' => 1000, 'spent' => 500]);
-        Budget::factory()->create(['category' => 'Ingredients', 'year' => 2025, 'month' => 2, 'planned' => 9999, 'spent' => 9999]); // other year
 
-        $this->getJson('/api/budgets/summary?year=2026')
+        $this->getJson('/api/budget/summary')
             ->assertOk()
-            ->assertJsonPath('year', 2026)
-            ->assertJsonPath('totals.planned', 2500)
-            ->assertJsonPath('totals.spent', 2000)
-            ->assertJsonPath('totals.remaining', 500)
-            ->assertJsonPath('totals.usedPercent', 80)
-            ->assertJsonPath('totals.overBudgetLines', 1)
-            // bar chart (labels follow Budget::CATEGORIES: Ingredients is 0, Utilities is 3)
-            ->assertJsonPath('byCategory.labels.0', 'Ingredients')
-            ->assertJsonPath('byCategory.planned.0', 2000)
-            ->assertJsonPath('byCategory.spent.0', 1300)
-            ->assertJsonPath('byCategory.spent.3', 700)
-            // line chart
-            ->assertJsonCount(12, 'byMonth.labels')
-            ->assertJsonPath('byMonth.spent.0', 1500)
-            ->assertJsonPath('byMonth.spent.1', 500)
-            ->assertJsonPath('byMonth.spent.2', 0)
-            // pie chart: 1300 / 2000 = 65%, 700 / 2000 = 35%
-            ->assertJsonPath('spendingShare.values.0', 65)
-            ->assertJsonPath('spendingShare.values.3', 35)
-            // over-budget table
-            ->assertJsonCount(1, 'overBudget')
-            ->assertJsonPath('overBudget.0.category', 'Utilities');
+            ->assertJsonPath('totals.income', 57000)
+            ->assertJsonPath('totals.expenses', 33700)
+            ->assertJsonPath('totals.balance', 23300)
+            ->assertJsonCount(3, 'byDepartment')
+            ->assertJsonPath('byDepartment.0', ['department' => 'Kitchen', 'income' => 18000, 'expenses' => 11700, 'profit' => 6300])
+            ->assertJsonPath('byDepartment.1.profit', 11000)
+            ->assertJsonPath('byDepartment.2.profit', 6000);
     }
 
-    public function test_summary_with_no_data_returns_zeros(): void
+    public function test_summary_updates_after_add_and_delete(): void
+    {
+        $this->seed(BudgetSeeder::class);
+        $this->loginAs('admin');
+
+        $this->postJson('/api/budget/entries', ['department' => 'Store', 'type' => 'income', 'description' => 'Spices sold', 'amount' => 1000])
+            ->assertCreated();
+        $this->getJson('/api/budget/summary')->assertJsonPath('totals.income', 58000);
+
+        $first = BudgetEntry::orderBy('id')->first(); // Kitchen income 18000
+        $this->deleteJson("/api/budget/entries/{$first->id}")->assertOk();
+        $this->getJson('/api/budget/summary')
+            ->assertJsonPath('totals.income', 40000)
+            ->assertJsonPath('byDepartment.0.income', 0);
+    }
+
+    public function test_summary_with_no_entries_returns_zeros(): void
     {
         $this->loginAs('admin');
 
-        $this->getJson('/api/budgets/summary?year=2030')
+        $this->getJson('/api/budget/summary')
             ->assertOk()
-            ->assertJsonPath('totals.planned', 0)
-            ->assertJsonPath('totals.usedPercent', 0)
-            ->assertJsonPath('spendingShare.values.0', 0)
-            ->assertJsonCount(0, 'overBudget');
-    }
-
-    public function test_summary_includes_store_revenue_from_orders(): void
-    {
-        $this->loginAs('admin');
-        $student = $this->makeUser('student');
-
-        $order = fn (string $status, float $total, string $date) => Order::forceCreate([
-            'user_id' => $student->id,
-            'customer_name' => 'Sam',
-            'phone' => '01012345678',
-            'address' => '12 Tahrir St',
-            'payment_method' => 'cash',
-            'total' => $total,
-            'status' => $status,
-            'created_at' => $date,
-            'updated_at' => $date,
-        ]);
-
-        $order('delivered', 450, '2026-03-10 12:00:00');
-        $order('confirmed', 50, '2026-03-20 12:00:00');
-        $order('pending', 999, '2026-03-21 12:00:00');   // not paid yet: ignored
-        $order('cancelled', 999, '2026-03-22 12:00:00'); // ignored
-        $order('delivered', 999, '2025-03-22 12:00:00'); // other year: ignored
-
-        $this->getJson('/api/budgets/summary?year=2026')
-            ->assertOk()
-            ->assertJsonPath('storeRevenue.values.2', 500)
-            ->assertJsonPath('storeRevenue.total', 500);
-    }
-
-    public function test_summary_year_is_validated(): void
-    {
-        $this->loginAs('admin');
-        $this->getJson('/api/budgets/summary?year=abc')->assertStatus(422);
+            ->assertJsonPath('totals.balance', 0)
+            ->assertJsonCount(3, 'byDepartment')
+            ->assertJsonPath('byDepartment.2', ['department' => 'Store', 'income' => 0, 'expenses' => 0, 'profit' => 0]);
     }
 }
