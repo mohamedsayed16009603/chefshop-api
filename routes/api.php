@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\BudgetController;
 use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ProductController;
@@ -70,5 +71,16 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::put('/orders/{order}', [OrderController::class, 'update']);
         Route::delete('/orders/{order}', [OrderController::class, 'destroy']);
+    });
+
+    // ---------- Member 4 - Budget ----------
+    // Admin + accountant manage the budget and read the chart data.
+    Route::middleware('role:admin,accountant')->group(function () {
+        Route::get('/budgets/summary', [BudgetController::class, 'summary']); // must stay above /budgets/{budget}
+        Route::get('/budgets', [BudgetController::class, 'index']);
+        Route::post('/budgets', [BudgetController::class, 'store']);
+        Route::get('/budgets/{budget}', [BudgetController::class, 'show']);
+        Route::put('/budgets/{budget}', [BudgetController::class, 'update']);
+        Route::delete('/budgets/{budget}', [BudgetController::class, 'destroy']);
     });
 });
