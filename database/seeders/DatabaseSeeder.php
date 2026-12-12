@@ -38,5 +38,7 @@ class DatabaseSeeder extends Seeder
 
         $this->call(ProductSeeder::class); // Member 2 - Store
         $this->call(BudgetSeeder::class);  // Member 4 - Budget
+        $this->call(FeeSeeder::class);     // Member 3 - Fees
+        $this->call(PayrollSeeder::class); // Member 3 - Payroll
     }
 }

@@ -7,6 +7,8 @@ use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\CookieController;
 use App\Http\Controllers\Api\EmailVerificationController;
+use App\Http\Controllers\Api\FeeController;
+use App\Http\Controllers\Api\PayrollController;
 use App\Http\Controllers\Api\ProfileController;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
@@ -82,5 +84,30 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/entries/{entry}', [BudgetController::class, 'show']);
         Route::put('/entries/{entry}', [BudgetController::class, 'update']);
         Route::delete('/entries/{entry}', [BudgetController::class, 'destroy']);
+    });
+
+    // ---------- Member 3 - Fees + Payroll ----------
+    // Fees: admin + accountant manage invoices. A student may only READ their own
+    // (the controller filters by the logged-in user and returns 403 for someone else's invoice).
+    Route::middleware('role:admin,accountant,student')->group(function () {
+        Route::get('/fees', [FeeController::class, 'index']);
+        Route::get('/fees/{invoice}', [FeeController::class, 'show'])->whereNumber('invoice');
+    });
+    Route::middleware('role:admin,accountant')->group(function () {
+        Route::get('/fees/students', [FeeController::class, 'students']);
+        Route::post('/fees', [FeeController::class, 'store']);
+        Route::put('/fees/{invoice}', [FeeController::class, 'update']);
+        Route::post('/fees/{invoice}/pay', [FeeController::class, 'markPaid']);
+        Route::delete('/fees/{invoice}', [FeeController::class, 'destroy']);
+    });
+
+    // Payroll: admin + accountant only. The salary report is generated on the server as JSON.
+    Route::middleware('role:admin,accountant')->prefix('payroll')->group(function () {
+        Route::get('/report', [PayrollController::class, 'report']);
+        Route::get('/staff', [PayrollController::class, 'index']);
+        Route::post('/staff', [PayrollController::class, 'store']);
+        Route::get('/staff/{staff}', [PayrollController::class, 'show']);
+        Route::put('/staff/{staff}', [PayrollController::class, 'update']);
+        Route::delete('/staff/{staff}', [PayrollController::class, 'destroy']);
     });
 });
